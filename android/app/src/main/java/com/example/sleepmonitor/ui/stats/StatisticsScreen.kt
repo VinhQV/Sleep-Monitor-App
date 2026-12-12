@@ -1,6 +1,10 @@
 package com.example.sleepmonitor.ui.stats
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Timeline
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -15,12 +19,22 @@ import com.example.sleepmonitor.ui.theme.*
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
-@Composable fun StatisticsScreen(sessions:List<SleepSession>){
+@Composable fun StatisticsScreen(sessions:List<SleepSession>, openAtlas:()->Unit){
     var month by rememberSaveable{mutableStateOf(false)}
     var anchorText by rememberSaveable{mutableStateOf(LocalDate.now().toString())}
     val anchor=LocalDate.parse(anchorText);val end=minOf(periodEnd(month,anchor),LocalDate.now())
     val rows=periodRows(sessions,month,end);val days=dailyMinutes(rows).toSortedMap();val average=dailyAverage(rows)
     Page("Thống kê giấc ngủ"){
+        Panel(modifier = Modifier.clickable(onClick = openAtlas), color = Lavender) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(Icons.Outlined.Timeline, null, tint = Teal)
+                Column(Modifier.weight(1f)) {
+                    SectionTitle("Bản đồ nhịp ngủ")
+                    SmallLabel("So sánh nhịp ngủ trong 14 ngày")
+                }
+                Icon(Icons.Outlined.ChevronRight, null, tint = Muted)
+            }
+        }
         LiquidToolbarSurface(Modifier.fillMaxWidth()) { Row(Modifier.fillMaxWidth().padding(horizontal=4.dp),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
             TextButton({anchorText=(if(month)anchor.minusMonths(1)else anchor.minusWeeks(1)).toString()}){Text("‹ Trước")}
             Text(if(month)anchor.format(DateTimeFormatter.ofPattern("MM/yyyy"))else periodStart(false,anchor).format(DateTimeFormatter.ofPattern("dd/MM"))+" – "+periodEnd(false,anchor).format(DateTimeFormatter.ofPattern("dd/MM/yyyy")),fontSize=12.sp)

@@ -3,14 +3,14 @@ import {timingSafeEqual} from 'node:crypto';
 
 function equal(a,b){const x=Buffer.from(String(a||'')),y=Buffer.from(String(b));return x.length===y.length&&timingSafeEqual(x,y);}
 const appRoutes=[
-  ['GET',/^\/api\/(identity|sessions|environment|detail|settings|ai\/status|ai\/voice|commands\/[A-Za-z0-9_-]+)$/],
+  ['GET',/^\/api\/(account|identity|sessions|environment|detail|settings|ai\/status|ai\/voice|commands\/[A-Za-z0-9_-]+)$/],
   ['PUT',/^\/api\/(settings|sessions\/[A-Za-z0-9_-]{1,100})$/],
-  ['POST',/^\/api\/(commands|ai\/chat(?:\/stream)?)$/],
+  ['POST',/^\/api\/(auth\/login|account\/(password|logout)|commands|ai\/chat(?:\/stream)?)$/],
 ];
 const deviceRoutes=[['POST',/^\/api\/(device\/(status|environment)|ai\/voice)$/]];
 
 /** Internet ingress only. LAN credentials never authenticate here; device tokens cannot read a diary. */
-export async function startRemoteGateway({port=8081,upstreamPort=8080,upstreamKey,appKey,deviceKey}){
+export async function startRemoteGateway({port=8081,upstreamPort=8080,upstreamKey,appKey,deviceKey,customerSessions=false}){
   if(!appKey||!deviceKey||appKey.length<32||deviceKey.length<32||appKey===deviceKey||appKey===upstreamKey||deviceKey===upstreamKey)
     throw new Error('Remote access requires independent, randomly generated app and device keys.');
   const windows=new Map();
@@ -45,7 +45,11 @@ export async function startRemoteGateway({port=8081,upstreamPort=8080,upstreamKe
     try{
       for await(const chunk of req){length+=chunk.length;if(length>limit){send(413,'Yêu cầu quá lớn');return;}chunks.push(chunk);}
     }catch{if(!res.destroyed)send(400,'Yêu cầu chưa hoàn tất');return;}
-    const headers={'X-API-Key':upstreamKey,'Content-Type':path==='/api/ai/voice'?'audio/wav':'application/json','Content-Length':length,'Accept':'application/x-ndjson, application/json'};
+    const session=String(req.headers['x-room-session']||'');
+    if(customerSessions&&role==='app'&&path!=='/api/auth/login'&&!/^[A-Za-z0-9_-]{24}$/.test(session)){
+      send(401,'Đăng nhập bằng tên tài khoản và mật khẩu');return;
+    }
+    const headers={'X-API-Key':customerSessions&&role==='app'?session:upstreamKey,'Content-Type':path==='/api/ai/voice'?'audio/wav':'application/json','Content-Length':length,'Accept':'application/x-ndjson, application/json'};
     if(path==='/api/ai/voice'&&req.headers['x-request-id'])headers['X-Request-ID']=String(req.headers['x-request-id']).slice(0,100);
     const upstream=http.request({host:'127.0.0.1',port:upstreamPort,path:req.url,method:req.method,headers},reply=>{
       res.writeHead(reply.statusCode,{'Content-Type':reply.headers['content-type']||'application/json','Cache-Control':'no-store, no-transform','X-Accel-Buffering':'no'});

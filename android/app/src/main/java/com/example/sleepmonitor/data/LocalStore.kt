@@ -4,7 +4,8 @@ import android.database.sqlite.*
 import org.json.JSONObject
 
 /** Two independent datasets prevent demo samples from ever syncing to real devices. */
-class LocalStore(context:Context):SQLiteOpenHelper(context,"sleep-monitor.db",null,1) {
+class LocalStore(context:Context):SQLiteOpenHelper(context,"sleep-monitor"+RoomAccount.scope(context)+".db",null,1) {
+    private val roomConnection=if(JizyNetwork.enabled)RoomAccount.connection(context) else null
     override fun onCreate(db:SQLiteDatabase){
         db.execSQL("CREATE TABLE sessions(mode TEXT,id TEXT,json TEXT,dirty INTEGER,PRIMARY KEY(mode,id))")
         db.execSQL("CREATE TABLE cache(key TEXT PRIMARY KEY,value TEXT)")
@@ -17,7 +18,7 @@ class LocalStore(context:Context):SQLiteOpenHelper(context,"sleep-monitor.db",nu
     fun cache(key:String):String?=readableDatabase.rawQuery("SELECT value FROM cache WHERE key=?",arrayOf(key)).use{if(it.moveToFirst())it.getString(0)else null}
     fun cache(key:String,value:String){writableDatabase.insertWithOnConflict("cache",null,ContentValues().apply{put("key",key);put("value",value)},SQLiteDatabase.CONFLICT_REPLACE)}
     fun resetLive(){writableDatabase.delete("sessions","mode=?",arrayOf("live"))}
-    fun connection():Connection=cache("connection")?.let { val j=JSONObject(it);Connection(j.getString("url"),j.getString("key"),j.getBoolean("demo")) }?:Connection(demo=false)
+    fun connection():Connection=roomConnection ?: cache("connection")?.let { val j=JSONObject(it);Connection(j.getString("url"),j.getString("key"),j.getBoolean("demo")) }?:Connection(demo=false)
     fun connection(c:Connection){cache("connection",JSONObject().put("url",c.url).put("key",c.key).put("demo",c.demo).toString())}
     fun preserveChatConnection(old:Connection,next:Connection){
         val prefix="chat-"+connectionFingerprint(old);val target="chat-"+connectionFingerprint(next)

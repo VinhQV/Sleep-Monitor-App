@@ -15,6 +15,7 @@ import com.example.sleepmonitor.viewmodel.AppState
             else StatusPill("Đang ngủ",MaterialTheme.colorScheme.primary)
             Panel{SectionTitle("Nhật ký");Text(s.notes.ifBlank{"Chưa có ghi chú"});SmallLabel(if(s.interrupted)"Có thức giấc giữa đêm" else "Không ghi nhận thức giấc giữa đêm")
                 SmallLabel("Bắt đầu ${clockText(s.start)} ${dateText(s.start)}");s.end?.let{SmallLabel("Kết thúc ${clockText(it)} ${dateText(it)}")}}
+            if(s.end!=null) RoomReplay(s, env.samples)
             if(env.samples.isNotEmpty()){Panel{SectionTitle("Môi trường trong phiên")
                 val adc=env.samples.any{it.lightAdc!=null}
                 Text("${averageMetric(env.samples){it.temperature}} °C  ·  ${averageMetric(env.samples){it.humidity}} %  ·  ${averageMetric(env.samples){if(adc)it.lightAdc else it.light}} ${if(adc)"ADC" else "lux"}")

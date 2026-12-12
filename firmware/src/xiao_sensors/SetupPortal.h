@@ -7,14 +7,32 @@ namespace SetupPortal {
 WebServer web(80); DNSServer dns; Preferences prefs;
 String ssid,pass,url,key,previousSsid,previousPass,token;
 bool open=false,trying=false; uint32_t openedAt=0,tryAt=0,heldAt=0,closeAt=0;
+bool automatic=false;
 String escape(String s){s.replace("&","&amp;");s.replace("<","&lt;");s.replace("\"","&quot;");return s;}
 bool validServer(String u){
  return u.length()<=200&&(u.startsWith("https://")||u.startsWith("http://"))&&u.indexOf('@')<0&&u.indexOf('?')<0&&u.indexOf('#')<0&&u.indexOf(' ')<0;
 }
+bool isLanServer(const String& url){
+ if(!url.startsWith("http://"))return false;
+ String host=url.substring(7);
+ int colon=host.indexOf(':');
+ if(colon>=0){
+  String port=host.substring(colon+1);
+  if(port.isEmpty()||port.length()>5)return false;
+  for(size_t i=0;i<port.length();++i)if(port[i]<'0'||port[i]>'9')return false;
+  if(port.toInt()<1||port.toInt()>65535)return false;
+  host=host.substring(0,colon);
+ }
+ IPAddress ip;
+ if(!ip.fromString(host)||ip.toString()!=host)return false;
+ return ip[0]==10||(ip[0]==172&&ip[1]>=16&&ip[1]<=31)||(ip[0]==192&&ip[1]==168);
+}
 bool configureServer(String nextUrl,String nextKey){
  nextUrl.trim();while(nextUrl.endsWith("/"))nextUrl.remove(nextUrl.length()-1);
- if(!validServer(nextUrl)||!nextUrl.startsWith("https://")||nextKey.length()<32||nextKey.length()>128)return false;
- url=nextUrl;key=nextKey;prefs.putString("url",url);prefs.putString("key",key);return true;
+ if(!validServer(nextUrl)||nextKey.isEmpty()||nextKey.length()>128)return false;
+ if(nextUrl.startsWith("https://")?nextKey.length()<32:!isLanServer(nextUrl))return false;
+ if(!prefs.putString("url",nextUrl)||!prefs.putString("key",nextKey))return false;
+ url=nextUrl;key=nextKey;return true;
 }
 bool configureWifi(String nextSsid,String nextPass){
  if(nextSsid.isEmpty()||nextSsid.length()>32||(nextPass.length()>0&&(nextPass.length()<8||nextPass.length()>63)))return false;
@@ -22,8 +40,9 @@ bool configureWifi(String nextSsid,String nextPass){
  trying=false;WiFi.disconnect();WiFi.begin(ssid.c_str(),pass.c_str());return true;
 }
 void stop(){web.stop();dns.stop();WiFi.softAPdisconnect(true);WiFi.mode(WIFI_STA);open=false;trying=false;closeAt=0;}
-void start(){
- if(open)return;
+void start(bool fallback=false){
+ if(open){if(!fallback)automatic=false;return;}
+ automatic=fallback;
  char suffix[7];snprintf(suffix,sizeof(suffix),"%06X",unsigned(ESP.getEfuseMac()&0xFFFFFF));
  String name="Sleep-Setup-"+String(suffix);String password="Sleep-"+String(suffix);
  token=String(esp_random(),HEX)+String(esp_random(),HEX);
@@ -50,7 +69,9 @@ void start(){
 }
 void begin(const char* defaultSsid,const char* defaultPass,const char* defaultUrl,const char* defaultKey){
  prefs.begin("sleep-wifi",false);ssid=prefs.getString("ssid",defaultSsid);pass=prefs.getString("pass",defaultPass);url=prefs.getString("url",defaultUrl);key=prefs.getString("key",defaultKey);
- pinMode(0,INPUT_PULLUP);WiFi.mode(WIFI_STA);WiFi.setSleep(false);WiFi.setAutoReconnect(true);WiFi.begin(ssid.c_str(),pass.c_str());
+ pinMode(0,INPUT_PULLUP);WiFi.mode(WIFI_STA);WiFi.setSleep(false);
+ WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+ WiFi.setAutoReconnect(true);WiFi.begin(ssid.c_str(),pass.c_str());
 }
 void tick(){
  if(digitalRead(0)==LOW){if(!heldAt)heldAt=millis();else if(millis()-heldAt>=3000)start();}else heldAt=0;

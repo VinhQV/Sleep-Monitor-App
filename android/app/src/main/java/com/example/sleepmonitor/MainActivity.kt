@@ -28,6 +28,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.*
 import com.example.sleepmonitor.data.AppearanceMode
+import com.example.sleepmonitor.data.RoomAccount
+import com.example.sleepmonitor.data.JizyNetwork
 import com.example.sleepmonitor.ui.theme.*
 import com.example.sleepmonitor.ui.components.*
 import com.example.sleepmonitor.ui.home.*
@@ -40,11 +42,37 @@ import com.example.sleepmonitor.ui.chat.*
 import com.example.sleepmonitor.viewmodel.*
 
 class MainActivity:ComponentActivity(){
+    private var initialAccount:String?=null
+    private var switching=false
+    private val accountChanged=android.content.SharedPreferences.OnSharedPreferenceChangeListener { _,_ ->
+        if(!switching && RoomAccount.id(this)!=initialAccount){
+            switching=true
+            getSystemService(android.app.NotificationManager::class.java).cancelAll()
+            finish()
+            startActivity(Intent(this,MainActivity::class.java))
+        }
+    }
+    override fun onDestroy(){
+        if(JizyNetwork.enabled)RoomAccount.prefs(this).unregisterOnSharedPreferenceChangeListener(accountChanged)
+        super.onDestroy()
+    }
     private val vm:SleepViewModel by viewModels()
     private val chat:ChatViewModel by viewModels()
     private val reminderTarget=mutableStateOf<String?>(null)
     override fun onNewIntent(intent:Intent){super.onNewIntent(intent);reminderTarget.value=intent.getStringExtra("reminderDestination")}
-    override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);reminderTarget.value=intent.getStringExtra("reminderDestination");SleepReminders.schedule(this);setContent{
+    override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState)
+        if(JizyNetwork.enabled){
+            RoomAccount.upgrade(this)
+            initialAccount=RoomAccount.id(this)
+            RoomAccount.prefs(this).registerOnSharedPreferenceChangeListener(accountChanged)
+        }
+        if(com.example.sleepmonitor.data.JizyNetwork.enabled && !getPreferences(MODE_PRIVATE).getBoolean("askedWifi",false)){
+            getPreferences(MODE_PRIVATE).edit().putBoolean("askedWifi",true).apply()
+            requestPermissions(arrayOf(android.Manifest.permission.ACCESS_COARSE_LOCATION,android.Manifest.permission.ACCESS_FINE_LOCATION),42)
+        }
+        reminderTarget.value=intent.getStringExtra("reminderDestination");SleepReminders.schedule(this);setContent{
+        if(JizyNetwork.enabled && initialAccount==null){SleepTheme{RoomLogin()};return@setContent}
+        if(JizyNetwork.enabled && RoomAccount.admin(this)){SleepTheme{AdminAccounts()};return@setContent}
         val state by vm.state.collectAsStateWithLifecycle()
         SleepTheme(state.motionEnabled,state.appearanceMode){SleepApp(vm,chat,reminderTarget.value){reminderTarget.value=null}}
     }}
@@ -93,7 +121,8 @@ class MainActivity:ComponentActivity(){
                 composable("home"){HomeScreen(state,vm::startSleep,vm::wakeUp,environment={open("env")},review=vm::openRating,history={open("history")},statistics={open("stats")})}
                 composable("sleep"){SleepScreen(null){id,start,end,q,n,i->vm.saveManual(id,start,end,q,n,i)}}
                 composable("env"){EnvironmentScreen(state,vm::lamp)}
-                composable("stats"){StatisticsScreen(state.sessions)}
+                composable("stats"){StatisticsScreen(state.sessions) { open("atlas") }}
+                composable("atlas"){SleepAtlasScreen(state.sessions,state.connection.demo){open("detail/$it")}}
                 composable("history"){HistoryScreen(state.sessions,{open("detail/$it")},{open("sleep")})}
                 composable("settings"){SettingsScreen(state,vm::connect,vm::saveSettings,vm::reloadServer,vm::motion,vm::appearance,{open("env")},{open("chat")},vm::personalizeAi)}
                 composable("chat"){

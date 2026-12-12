@@ -6,6 +6,7 @@ import { openDatabase } from './database.js';
 import { createStore, assert, validateSettings } from './domain.js';
 import { createAssistant } from './assistant.js';
 import { registerVoice } from './voice.js';
+import { installRoomAccess } from './room-access.js';
 function same(a,b){const x=Buffer.from(String(a||'')),y=Buffer.from(String(b));return x.length===y.length&&timingSafeEqual(x,y);}
 export async function startSystem(cfg){
   const db=openDatabase(cfg.database),store=createStore(db,cfg.deviceId),broker=await Aedes.createBroker();
@@ -38,7 +39,8 @@ export async function startSystem(cfg){
   const app=express();app.disable('x-powered-by');app.use(express.json({limit:'64kb'}));
   app.get('/health',(_,res)=>res.json({ok:true,service:'Sleep Monitor'}));
   app.get('/api/time',(_,res)=>res.json({timestamp:Date.now()}));
-  app.use('/api',(req,res,next)=>same(req.get('X-API-Key'),cfg.apiKey)?next():res.status(401).json({error:'API key không đúng'}));
+  if(cfg.adminCode)installRoomAccess(app,{db,store,cfg,adminCode:cfg.adminCode});
+  else app.use('/api',(req,res,next)=>same(req.get('X-API-Key'),cfg.apiKey)?next():res.status(401).json({error:'API key không đúng'}));
   const serverIdentity=store.get('serverIdentity')||randomUUID();
   store.set('serverIdentity',serverIdentity);
   app.get('/api/identity',(_,res)=>res.json({serverId:serverIdentity}));
@@ -99,10 +101,16 @@ export async function startSystem(cfg){
     const end=Date.now(),start=Number(req.query.from||end-86400000);
     assert(end-start<=32*86400000 && end>start,'Lịch sử tối đa 32 ngày');
     const status=store.get('status')||{};
-    res.json({...store.detail(start,end),current:db.prepare('SELECT * FROM telemetry WHERE deviceId=? ORDER BY timestamp DESC LIMIT 1').get(cfg.deviceId)||null,
+    const detail=store.detail(start,end);
+    if(req.account?.role==='customer')detail.events=detail.events.filter(e=>!['sleep_start','sleep_end'].includes(e.kind));
+    res.json({...detail,current:db.prepare('SELECT * FROM telemetry WHERE deviceId=? ORDER BY timestamp DESC LIMIT 1').get(cfg.deviceId)||null,
       status:{...status,online:!!status.online&&end-(status.lastSeen||0)<(status.sensorOnly?15000:30000)},settings:store.settings()});
   }catch(e){next(e);}});
-  app.get('/api/detail',(req,res,next)=>{try{res.json(store.detail(Number(req.query.start),Number(req.query.end)));}catch(e){next(e);}});
+  app.get('/api/detail',(req,res,next)=>{try{
+    const detail=store.detail(Number(req.query.start),Number(req.query.end));
+    if(req.account?.role==='customer')detail.events=detail.events.filter(e=>!['sleep_start','sleep_end'].includes(e.kind));
+    res.json(detail);
+  }catch(e){next(e);}});
   app.get('/api/settings',(_,res)=>res.json(store.settings()));
   app.put('/api/settings',async(req,res,next)=>{try{store.set('settings',validateSettings(req.body));await sendConfig();res.json(store.settings());}catch(e){next(e);}});
   app.post('/api/commands',async(req,res,next)=>{try{

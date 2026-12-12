@@ -26,6 +26,7 @@ import com.example.sleepmonitor.ui.theme.*
                 Text(when {
                     route == "chat" -> "Sleep AI"
                     route == "settings" -> "Cài đặt"
+                    route == "atlas" -> "Phân tích giấc ngủ"
                     route == "env" -> "Không gian ngủ"
                     !root -> "Nhật ký của bạn"
                     else -> "NHẬT KÝ GIẤC NGỦ"

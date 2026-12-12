@@ -37,12 +37,26 @@ void readConfiguration(){
       const bool valid=!deserializeJson(command,serialCommand);
       if(valid && command["diagnose"]==true){
         Serial.printf("Wi-Fi diagnostic: ssid=%s, status=%d, RSSI=%d, portal=%d\n",SetupPortal::ssid.c_str(),int(WiFi.status()),WiFi.RSSI(),SetupPortal::open);
-        if(WiFi.status()!=WL_CONNECTED){
-          const int count=WiFi.scanNetworks();int matches=0;
-          for(int i=0;i<count;i++)if(WiFi.SSID(i)==SetupPortal::ssid){
-            ++matches;Serial.printf("Configured network visible: channel=%d, RSSI=%d, security=%d\n",WiFi.channel(i),WiFi.RSSI(i),int(WiFi.encryptionType(i)));
+        if(WiFi.status()!=WL_CONNECTED && !SetupPortal::trying &&
+           (!SetupPortal::open || WiFi.softAPgetStationNum()==0)){
+          WiFi.setAutoReconnect(false);
+          WiFi.disconnect(false, false);
+          delay(200);
+          const int count=WiFi.scanNetworks();
+          if(count<0){
+            Serial.printf("Wi-Fi scan failed: %d\n",count);
+          }else{
+            Serial.printf("Wi-Fi scan completed: %d access points\n",count);
+            int matches=0;
+            for(int i=0;i<count;i++)if(WiFi.SSID(i)==SetupPortal::ssid){
+              ++matches;Serial.printf("Configured network visible: channel=%d, RSSI=%d, security=%d\n",WiFi.channel(i),WiFi.RSSI(i),int(WiFi.encryptionType(i)));
+            }
+            Serial.printf("Configured network matches: %d\n",matches);
           }
-          Serial.printf("Configured network matches: %d\n",matches);WiFi.scanDelete();
+          WiFi.scanDelete();
+          WiFi.setAutoReconnect(true);
+          WiFi.begin(SetupPortal::ssid.c_str(),SetupPortal::pass.c_str());
+          lastReconnect=millis();
         }
       }else if(valid&&command["server"].is<const char*>()&&command["key"].is<const char*>()){
         if(SetupPortal::configureServer(command["server"].as<String>(),command["key"].as<String>())){
@@ -52,7 +66,7 @@ void readConfiguration(){
           }
           statusPending=true;lastStatus=0;lastSample=millis()-kSampleMs;
           if(SetupPortal::open)SetupPortal::stop();
-          Serial.println("Remote HTTPS configuration saved");
+          Serial.println(SetupPortal::url.startsWith("https://")?"Remote HTTPS configuration saved":"LAN server configuration saved");
           Serial.flush();delay(200);ESP.restart();
         }else Serial.println("Remote configuration rejected");
       }
@@ -149,10 +163,14 @@ void loop() {
   readConfiguration();
   SetupPortal::tick();
   server=SetupPortal::url;
-  if(SetupPortal::open){delay(2);return;}
-  if(WiFi.status()==WL_CONNECTED)setupOffered=true;
-  if(!setupOffered && millis()>60000){setupOffered=true;SetupPortal::start();return;}
   const bool connected = WiFi.status() == WL_CONNECTED;
+  if(SetupPortal::open){
+    if(!SetupPortal::automatic || SetupPortal::trying || SetupPortal::closeAt ||
+       WiFi.softAPgetStationNum()>0){delay(2);return;}
+    if(connected)SetupPortal::stop();
+  }
+  if(connected)setupOffered=true;
+  if(!setupOffered && millis()>60000){setupOffered=true;SetupPortal::start(true);return;}
   if (connected && !lastWifiConnected) {
     statusPending = true;
     lastStatus=millis()-kSampleMs;

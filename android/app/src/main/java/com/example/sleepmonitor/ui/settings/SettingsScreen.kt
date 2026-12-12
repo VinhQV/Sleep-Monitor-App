@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.example.sleepmonitor.data.*
@@ -23,7 +24,16 @@ import com.example.sleepmonitor.viewmodel.AppState
             SmallLabel("Tự động: giao diện sáng từ 06:00 đến 18:00.")
             Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Text("Hiệu ứng chuyển động",Modifier.weight(1f));Switch(state.motionEnabled,motion)}
         }}
-        Panel{
+        if(JizyNetwork.enabled) Panel{
+            val context=LocalContext.current
+            SectionTitle("Wi-Fi Jizy")
+            SmallLabel(if(state.serverReachable) "Đã kết nối máy chủ phòng ngủ" else "Kết nối Wi-Fi Jizy, bật Vị trí và cho phép vị trí chính xác để nhận số đo.")
+            OutlinedButton(environment,Modifier.fillMaxWidth()){Text("Xem phòng ngủ")}
+            if(!state.serverReachable)TextButton({
+                context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+context.packageName)))
+            }){Text("Quyền của ứng dụng")}
+        }
+        if(JizyNetwork.enabled)Panel{CustomerAccount(state.connection)} else Panel{
             SectionTitle("Kết nối từ xa")
             SmallLabel(if(state.connection.url.startsWith("https://"))"${java.net.URI(state.connection.url).host} · ${if(state.serverReachable)"Đã kết nối" else "Đang kết nối"}" else "Dùng app và thiết bị ở bất kỳ mạng Internet nào khi máy chủ đang bật.")
             OutlinedTextField(pairing,{pairing=it;pairingError=""},label={Text("Dán mã kết nối điện thoại")},visualTransformation=PasswordVisualTransformation(),singleLine=true,modifier=Modifier.fillMaxWidth(),isError=pairingError.isNotEmpty())
@@ -31,8 +41,10 @@ import com.example.sleepmonitor.viewmodel.AppState
             OutlinedButton({runCatching{decodeRemoteConnection(pairing)}.onSuccess{connect(it);pairing=""}.onFailure{pairingError="Mã chưa đúng. Sao chép lại mã điện thoại từ máy chủ."}},enabled=pairing.isNotBlank(),modifier=Modifier.fillMaxWidth()){Text("Kết nối")}
         }
         ReminderSettings(state.sessions)
-        DeviceSetupSettings()
-        Panel{SectionTitle("Không gian ngủ");SmallLabel("Nhiệt độ, độ ẩm và ánh sáng từ thiết bị của bạn.");OutlinedButton(environment,Modifier.fillMaxWidth()){Text("Xem phòng ngủ")}}
+        if(!JizyNetwork.enabled){
+            DeviceSetupSettings()
+            Panel{SectionTitle("Không gian ngủ");SmallLabel("Nhiệt độ, độ ẩm và ánh sáng từ thiết bị của bạn.");OutlinedButton(environment,Modifier.fillMaxWidth()){Text("Xem phòng ngủ")}}
+        }
         Panel{
             SectionTitle("Trợ lý giấc ngủ")
             Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Text("Cá nhân hóa từ nhật ký",Modifier.weight(1f));Switch(state.aiPersonalization,personalizeAi)}
@@ -40,8 +52,8 @@ import com.example.sleepmonitor.viewmodel.AppState
             TextButton(chat){Text("Mở Sleep AI")}
         }
         Panel{
-            TextButton({advanced=!advanced}){Text(if(advanced)"Ẩn kết nối nâng cao" else "Kết nối thiết bị & máy chủ")}
-            AnimatedVisibility(advanced){Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
+            if(!JizyNetwork.enabled)TextButton({advanced=!advanced}){Text(if(advanced)"Ẩn kết nối nâng cao" else "Kết nối thiết bị & máy chủ")}
+            AnimatedVisibility(!JizyNetwork.enabled && advanced){Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
                 SmallLabel(if(state.serverReachable)"Máy chủ đã kết nối" else "Chưa kết nối · Nhật ký vẫn lưu trên máy")
                 OutlinedTextField(url,{url=it},label={Text("Địa chỉ máy chủ")},singleLine=true,modifier=Modifier.fillMaxWidth())
                 OutlinedTextField(key,{key=it},label={Text("Khóa API")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth())

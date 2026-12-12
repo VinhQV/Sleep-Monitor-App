@@ -4,11 +4,19 @@ android {
     compileSdk = 36
     defaultConfig {
         applicationId = "com.example.sleepmonitor"; minSdk = 26; targetSdk = 36
-        versionCode = 14; versionName = "4.2.0"
+        versionCode = 17; versionName = "4.5.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
-    buildFeatures { compose = true }
+    buildTypes {
+        create("jizy") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".jizy"
+            versionNameSuffix = "-jizy"
+            matchingFallbacks += "debug"
+        }
+    }
+    buildFeatures { compose = true; buildConfig = true }
 }
 dependencies {
     implementation("androidx.core:core-ktx:1.18.0")

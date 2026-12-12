@@ -36,7 +36,7 @@ class AssistantApi(private val connection:Connection) {
     private val active=AtomicReference<HttpURLConnection?>()
     fun cancel(){active.getAndSet(null)?.disconnect()}
     suspend fun stream(body:JSONObject,onDelta:suspend (String)->Unit):JSONObject {
-        val http=URL(connection.url.trimEnd('/')+"/api/ai/chat/stream").openConnection() as HttpURLConnection
+        val http=JizyNetwork.open(URL(connection.url.trimEnd('/')+"/api/ai/chat/stream"))
         active.set(http)
         try{
             http.instanceFollowRedirects=false
@@ -56,7 +56,7 @@ class AssistantApi(private val connection:Connection) {
         }finally{active.compareAndSet(http,null);http.disconnect()}
     }
     fun request(path:String,body:JSONObject?=null):JSONObject {
-        val http=URL(connection.url.trimEnd('/')+"/api/ai/"+path).openConnection() as HttpURLConnection
+        val http=JizyNetwork.open(URL(connection.url.trimEnd('/')+"/api/ai/"+path))
         active.set(http)
         try {
             http.instanceFollowRedirects=false
