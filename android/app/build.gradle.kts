@@ -1,14 +1,36 @@
-plugins { id("com.android.application"); id("org.jetbrains.kotlin.plugin.compose") }
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
 android {
     namespace = "com.example.sleepmonitor"
     compileSdk = 36
     defaultConfig {
-        applicationId = "com.example.sleepmonitor"; minSdk = 26; targetSdk = 36
-        versionCode = 17; versionName = "4.5.0"
+        applicationId = "com.example.sleepmonitor"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 22
+        versionName = "4.8.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
-    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
     buildTypes {
+        create("admin") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".admin"
+            versionNameSuffix = "-admin"
+            matchingFallbacks += "debug"
+        }
+        create("vinh") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".vinh"
+            versionNameSuffix = "-vinh"
+            matchingFallbacks += "debug"
+        }
         create("jizy") {
             initWith(getByName("debug"))
             applicationIdSuffix = ".jizy"
@@ -16,9 +38,19 @@ android {
             matchingFallbacks += "debug"
         }
     }
-    buildFeatures { compose = true; buildConfig = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
 }
+
 dependencies {
+    implementation(project(":domain"))
+    implementation(project(":data"))
+    implementation(project(":designsystem"))
+
+    implementation("androidx.media3:media3-exoplayer:1.8.0")
+    implementation("androidx.media3:media3-session:1.8.0")
     implementation("androidx.core:core-ktx:1.18.0")
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0")

@@ -7,9 +7,19 @@ export function validateSession(s){
   assert(checkTime(s.start),'Giờ bắt đầu không hợp lệ');
   assert(s.end===null || (checkTime(s.end) && s.end>s.start && s.end-s.start<=48*3600000),'Phiên phải dài hơn 0 và không quá 48 giờ');
   assert(Number.isInteger(s.quality) && s.quality>=0 && s.quality<=5,'Đánh giá phải từ 0 đến 5');
+  assert(s.awakenings == null || (Number.isInteger(s.awakenings) && s.awakenings>=0 && s.awakenings<=99),'Số lần thức giấc sai');
   assert(typeof s.notes==='string' && s.notes.length<=2000,'Ghi chú tối đa 2000 ký tự');
   assert(Number.isInteger(s.version) && s.version>=0,'Phiên bản không hợp lệ');
 }
+// The phone can submit its manual wake just after the reader closed the
+// same unedited session. Keep the first end time and any new rating.
+export function reconcileCardWake(old, incoming) {
+  if (!old || !incoming.id.startsWith('rfid-') || incoming.version !== 1 || old.version !== 2 ||
+      old.start !== incoming.start || !old.end || !incoming.end || old.deleted || incoming.deleted ||
+      old.quality || old.notes || old.interrupted || old.awakenings != null) return incoming;
+  return {...incoming,version:old.version,end:old.end};
+}
+
 export function validateSettings(s){
   const keys=Object.keys(defaultSettings);assert(keys.every(k=>typeof s[k]===typeof defaultSettings[k]),'Thiếu cấu hình');
   for(const k of keys)if(typeof s[k]==='number')assert(Number.isFinite(s[k]),'Giá trị không hợp lệ');
@@ -31,12 +41,13 @@ export function createStore(db,deviceId){
     sessions:()=>db.prepare('SELECT * FROM sessions ORDER BY start DESC').all(),
     saveSession(s){
       validateSession(s);const old=db.prepare('SELECT * FROM sessions WHERE id=?').get(s.id);
+      s=reconcileCardWake(old,s);
       // Safe retry after an HTTP response was lost: identical content is already committed.
-      if(old && old.start===s.start && old.end===s.end && old.quality===s.quality && old.notes===s.notes && !!old.interrupted===!!s.interrupted && !!old.deleted===!!s.deleted)return old;
+      if(old && old.start===s.start && old.end===s.end && old.quality===s.quality && old.notes===s.notes && !!old.interrupted===!!s.interrupted && old.awakenings===(s.awakenings??null) && !!old.deleted===!!s.deleted)return old;
       assert((old?.version||0)===s.version,'Dữ liệu đã thay đổi trên thiết bị khác. Tải lại để đối chiếu.',409);
       const a=active();assert(s.deleted || s.end!==null || !a || a.id===s.id,'Đã có một phiên đang theo dõi',409);
       const version=(old?.version||0)+1;
-      db.prepare(`INSERT OR REPLACE INTO sessions VALUES(?,?,?,?,?,?,?,?,?,?)`).run(s.id,s.start,s.end,s.quality,s.notes,s.interrupted?1:0,deviceId,version,s.deleted?1:0,Date.now());
+      db.prepare(`INSERT OR REPLACE INTO sessions VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(s.id,s.start,s.end,s.quality,s.notes,s.interrupted?1:0,deviceId,version,s.deleted?1:0,Date.now(),s.awakenings??null);
       return db.prepare('SELECT * FROM sessions WHERE id=?').get(s.id);
     },
     ingest(kind,p){
@@ -61,7 +72,7 @@ export function createStore(db,deviceId){
           db.prepare('INSERT INTO events VALUES(?,?,?,?,?,?)').run(p.id,deviceId,p.timestamp,p.kind,String(p.value||'').slice(0,1000),p.source);
           const a=active();
           if(p.kind==='sleep_start' && !a && !db.prepare('SELECT id FROM sessions WHERE start>=? AND deleted=0').get(p.timestamp)){
-            db.prepare('INSERT INTO sessions VALUES(?,?,NULL,0,?,0,?,1,0,?)').run('device_'+p.id,p.timestamp,'Bắt đầu bằng nút trên thiết bị',deviceId,Date.now());
+            db.prepare('INSERT INTO sessions VALUES(?,?,NULL,0,?,0,?,1,0,?,NULL)').run('device_'+p.id,p.timestamp,'Bắt đầu bằng nút trên thiết bị',deviceId,Date.now());
           }
           if(p.kind==='sleep_end'){
             // Reconstruct a completed offline button pair even if a newer app session exists.
@@ -71,7 +82,7 @@ export function createStore(db,deviceId){
             if(a && p.timestamp>a.start && p.timestamp-a.start<=48*3600000){
               db.prepare('UPDATE sessions SET end=?,version=version+1,updatedAt=? WHERE id=?').run(p.timestamp,Date.now(),a.id);
             }else if(start && !earlierEnd && !deviceSession && p.timestamp-start.timestamp<=48*3600000){
-              db.prepare('INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?,?,?)').run('device_'+start.id,start.timestamp,p.timestamp,0,'Đồng bộ phiên từ nút nhấn ngoại tuyến',0,deviceId,1,0,Date.now());
+              db.prepare('INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?,?,?,NULL)').run('device_'+start.id,start.timestamp,p.timestamp,0,'Đồng bộ phiên từ nút nhấn ngoại tuyến',0,deviceId,1,0,Date.now());
             }
           }
           db.exec('COMMIT');

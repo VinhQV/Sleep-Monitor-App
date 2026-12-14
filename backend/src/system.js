@@ -1,3 +1,6 @@
+import {cardReader} from './rfid.js';
+import {boardExchange,syncAlarms} from './alarms.js';
+import {nightMetrics} from './night-metrics.js';
 import express from 'express';
 import net from 'node:net';
 import { Aedes } from 'aedes';
@@ -10,6 +13,7 @@ import { installRoomAccess } from './room-access.js';
 function same(a,b){const x=Buffer.from(String(a||'')),y=Buffer.from(String(b));return x.length===y.length&&timingSafeEqual(x,y);}
 export async function startSystem(cfg){
   const db=openDatabase(cfg.database),store=createStore(db,cfg.deviceId),broker=await Aedes.createBroker();
+  const reader=cardReader(store,cfg.deviceId);
   const root='sleep/'+cfg.deviceId+'/';
   const publish=(topic,data,retain=false)=>new Promise((resolve,reject)=>broker.publish({topic:root+topic,payload:Buffer.from(JSON.stringify(data)),qos:1,retain},e=>e?reject(e):resolve()));
   const sendConfig=()=>publish('config',{...store.settings(),sleeping:!!store.active(),version:Date.now()},true);
@@ -46,18 +50,28 @@ export async function startSystem(cfg){
   app.get('/api/identity',(_,res)=>res.json({serverId:serverIdentity}));
   const assistant=createAssistant(cfg.ai);
   registerVoice(app,{cfg,assistant,store});
+  app.get('/api/rfid',(req,res)=>{
+    res.set('Cache-Control','no-store').json(reader.status(req.account?.id || 'local'));
+  });
+  app.put('/api/rfid',async(req,res)=>{
+    const owner=req.account?.id || 'local';
+    if (reader.configure(owner,req.body.enabled)) await sendConfig();
+    res.json(reader.status(owner));
+  });
   app.post('/api/device/status',(req,res,next)=>{
     try{
       assert(typeof req.body.enabled==='boolean','Thiếu trạng thái công tắc');
       const now=Date.now();
+      if (!req.body.enabled) reader.observe(null);
       store.set('status',{online:req.body.enabled,enabled:req.body.enabled,lastSeen:now,
         lampOnline:false,timeSynced:true,queue:0,source:'device',sensorOnly:true});
       res.json({ok:true});
     }catch(e){next(e);}
   });
-  app.post('/api/device/environment',(req,res,next)=>{
+  app.post('/api/device/environment',async(req,res,next)=>{
     try{
       const p=req.body;
+      assert(p.rfid == null || typeof p.rfid === 'boolean','Trạng thái RC522 không hợp lệ');
       assert(store.get('status')?.enabled!==false,'Thiết bị đã tắt',409);
       store.ingest('telemetry',{id:randomUUID(),timestamp:Date.now(),
         temperature:p.temperature,humidity:p.humidity,light:null,source:'device',
@@ -68,9 +82,13 @@ export async function startSystem(cfg){
       store.set('status',{...status,online:true,lastSeen:now,gatewayLastSeen,sensorOnly:true,
         lampOnline:now-gatewayLastSeen<30000 && status.lampOnline===true,
         timeSynced:true,queue:0,source:'device'});
-      res.json({ok:true});
+      const wake = p.wake ? boardExchange(store,p.wake,now) : undefined;
+      if (reader.observe(p.rfid,now)) await sendConfig();
+      res.json({ok:true,wake});
     }catch(e){next(e);}
   });
+  app.post('/api/alarms',(req,res) => res.json(syncAlarms(store,req.account?.id || 'local',req.body)));
+  app.post('/api/night-metrics',(req,res) => res.json({items:nightMetrics(db,cfg.deviceId,req.body.windows)}));
   app.get('/api/ai/status',async(_,res)=>res.json(await assistant.checkStatus()));
   app.post('/api/ai/chat',async(req,res,next)=>{
     const controller=new AbortController();

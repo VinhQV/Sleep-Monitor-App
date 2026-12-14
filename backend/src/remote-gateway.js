@@ -3,9 +3,9 @@ import {timingSafeEqual} from 'node:crypto';
 
 function equal(a,b){const x=Buffer.from(String(a||'')),y=Buffer.from(String(b));return x.length===y.length&&timingSafeEqual(x,y);}
 const appRoutes=[
-  ['GET',/^\/api\/(account|identity|sessions|environment|detail|settings|ai\/status|ai\/voice|commands\/[A-Za-z0-9_-]+)$/],
-  ['PUT',/^\/api\/(settings|sessions\/[A-Za-z0-9_-]{1,100})$/],
-  ['POST',/^\/api\/(auth\/login|account\/(password|logout)|commands|ai\/chat(?:\/stream)?)$/],
+  ['GET',/^\/api\/(account|identity|rfid|sessions|environment|detail|settings|ai\/status|ai\/voice|commands\/[A-Za-z0-9_-]+)$/],
+  ['PUT',/^\/api\/(settings|rfid|sessions\/[A-Za-z0-9_-]{1,100})$/],
+  ['POST',/^\/api\/(auth\/login|account\/(password|logout)|alarms|night-metrics|commands|ai\/chat(?:\/stream)?)$/],
 ];
 const deviceRoutes=[['POST',/^\/api\/(device\/(status|environment)|ai\/voice)$/]];
 

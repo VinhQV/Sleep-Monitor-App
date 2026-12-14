@@ -4,7 +4,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.example.sleepmonitor.data.*
+import com.example.sleepmonitor.domain.*
 import com.example.sleepmonitor.ui.history.RoomReplay
 import com.example.sleepmonitor.ui.stats.SleepAtlasScreen
 import com.example.sleepmonitor.ui.theme.SleepTheme

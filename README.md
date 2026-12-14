@@ -1,6 +1,30 @@
 # Sleep Monitor — Nhóm 9, Đồ án 15
 
-**Android 4.2.0 · XIAO ESP32S3 Sense · SHT30 · ánh sáng ADC.** App ghi giờ đi ngủ/thức dậy, tính thời lượng, ghi cảm nhận, xem lịch sử từng ngày và thống kê tuần/tháng. Giao diện sáng/tối, Liquid Glass, nhắc nhở cục bộ và Sleep AI. Firmware C++/Arduino trong PlatformIO, VS Code. Không dùng radar.
+**Thẻ ngủ RC522** · Đặt thẻ để bắt đầu ghi ngủ và phát nhạc trên điện thoại. Nhấc thẻ để lưu phiên và dừng nhạc. [Đấu dây và bật tính năng](firmware/XIAO-SENSORS.md#thẻ-ngủ-rc522).
+
+**Bản 4.6.0** · [Cài đặt, nhạc và hẹn giờ, báo thức XIAO, Sleep AI, thống kê và sơ đồ chân](docs/UPGRADE-4.6.md).
+
+**Android 4.8.2 · XIAO ESP32S3 Sense · DHT11 · ánh sáng ADC.** App ghi giờ đi ngủ/thức dậy, tính thời lượng, ghi cảm nhận, xem lịch sử từng ngày và thống kê ngày/tuần/tháng/năm và khoảng tùy chọn. Giao diện sáng/tối, Liquid Glass, nhắc nhở cục bộ và Sleep AI. Firmware C++/Arduino trong PlatformIO, VS Code. Không dùng radar.
+
+## Phòng trên Wi-Fi Vinh
+Bản Sleep Monitor Vinh dùng máy chủ nội bộ http://192.168.1.33:8080. XIAO gửi số đo DHT11 từ D4 và ánh sáng từ D0. Mở Start-Sleep-AI.cmd trên máy chủ đã cấu hình, sau đó đăng nhập bằng tài khoản do Sleep Admin cấp. Nếu địa chỉ máy chủ thay đổi, cập nhật địa chỉ trên bo và cấu hình host của bản Vinh trong JizyNetwork.kt. Dùng tác vụ Gradle :app:assembleVinh để tạo APK.
+
+## Phòng mẫu và Sleep AI 4.8
+
+- Mở **Tổng quan → Phòng ngủ của bạn → 30 đêm mẫu** hoặc **Sleep AI → Phân tích phòng**. Trong Sleep Admin, chọn **Thiết bị → Sleep AI · Phòng mẫu**.
+- Chọn **Dễ chịu**, **Nóng ẩm**, **Lạnh khô** hoặc **Đèn sáng** để xem 24 giờ mô phỏng. Chọn **Chọn đêm** rồi chạm vào ngày để đối chiếu 30 đêm mẫu. Cảnh thử dùng lux mô phỏng, còn lịch sử XIAO giữ đơn vị ADC của cảm biến.
+- Phân tích trên máy dùng ngưỡng đã đặt và đối chiếu tối đa 5 đêm tương tự về nhiệt độ và độ ẩm. Mỗi ngày lấy phiên dài nhất từ 3 giờ, đã chấm điểm và có ít nhất 3 mẫu. Khi có từ 3 đêm tương tự, ứng dụng hiển thị điểm và thời lượng ngủ trung bình của nhóm. Với ít nhất 5 đêm đạt 4–5 sao có cả hai chỉ số, Sleep AI còn tính trung vị nhiệt độ và độ ẩm làm mốc tham khảo. Cả hai phép tính đều loại ngày đang xem.
+- Trong app người dùng, **Phân tích sâu với AI máy chủ** cần bật cá nhân hóa và kết nối backend đã cấu hình AI. Phòng mẫu dùng dữ liệu tổng hợp mô phỏng riêng. Admin chỉ xem bản mô phỏng trên máy. Với bộ ứng dụng và máy chủ 4.8, máy chủ tính mức vượt ngưỡng và số mẫu trực tiếp từ dữ liệu. Mô hình chọn một hành động phù hợp. Nếu lựa chọn sai định dạng, máy chủ dùng gợi ý có mức ưu tiên cao nhất.
+
+## Sleep Admin 4.7
+
+Bản quản trị cài song song với Sleep Monitor. Trong thư mục `android`, chạy `.\gradlew.bat :app:assembleAdmin :app:assembleJizy`. Hai tệp APK nằm trong `app/build/outputs/apk/admin` và `app/build/outputs/apk/jizy`.
+
+1. Dùng Node.js 24 trở lên. Chạy `.\tools\Start-Server.ps1 -Lan` trong PowerShell từ thư mục gốc dự án trên mạng nội bộ của bạn. Khi nâng cấp, giữ thư mục dữ liệu của backend đang dùng và khởi động lại máy chủ với mã nguồn mới.
+2. Trên điện thoại cùng mạng, mở **Sleep Admin**, nhập địa chỉ LAN của máy tính, ví dụ `http://192.168.1.20:8080`. Trên máy ảo Android Studio, dùng `http://10.0.2.2:8080`. Mã quản trị nằm ở `backend/data/Ma-Admin.txt` với cấu hình mặc định. Bản Jizy vẫn có nút **Đăng nhập Admin** trên mạng Jizy.
+3. Trong **Tài khoản**, chọn **Thêm** để cấp mã hoặc chạm vào một người để quản lý quyền. **Khóa đăng nhập** ngắt các phiên và có thể mở lại. **Thu hồi tài khoản** là vĩnh viễn. Sao chép mã mới trước khi đóng hộp thoại.
+
+Biểu đồ đếm lượt đăng nhập thành công theo múi giờ của phòng từ lúc nâng cấp. Số phiên là số lượt đăng nhập còn hiệu lực. Mục **Hoạt động** hiển thị tối đa 100 sự kiện gần nhất. Mục **Thiết bị** lấy trạng thái từ máy chủ, tự làm mới mỗi 15 giây khi ứng dụng đang mở.
 
 ## Chạy trên máy hiện tại
 
@@ -25,7 +49,7 @@ Kết nối từ xa đang dùng Cloudflare Quick Tunnel: địa chỉ tạm có 
 
 ## Thiết bị hiện tại
 
-SHT30 dùng SDA→D4, SCL→D5; cảm biến ánh sáng AO→D0; cảm biến lấy 3V3/GND. Nút BOOT giữ ba giây mở Wi-Fi thiết lập. Công tắc nguồn nằm trên đường pin; D1 không dùng làm công tắc phần mềm. `xiao_sensors` không chạy microphone/chat AI trên board.
+DHT11 dùng OUT→D4 (GPIO5), D5 để trống. Cảm biến ánh sáng AO→D0, cảm biến lấy 3V3/GND. Nút BOOT giữ ba giây mở Wi-Fi thiết lập. Công tắc nguồn nằm trên đường pin; D1 không dùng làm công tắc phần mềm. `xiao_sensors` không chạy microphone/chat AI trên board.
 
 XIAO gửi nhiệt độ, độ ẩm, ánh sáng ADC/mV qua HTTP LAN hoặc HTTPS Internet. Không đổi ADC thành lux khi chưa hiệu chuẩn. Khi board mất nguồn/mạng, server hết hạn heartbeat và app báo mất kết nối; có thể giữ mẫu cũ kèm thời điểm. Không suy ra SpO₂, nhịp tim, tiếng ngáy, CO₂ hay giai đoạn ngủ từ cảm biến phòng.
 

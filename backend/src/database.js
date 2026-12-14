@@ -23,5 +23,8 @@ export function openDatabase(path) {
   for(const name of ['lightAdc','lightMillivolts']){
     if(!columns.has(name))db.exec('ALTER TABLE telemetry ADD COLUMN '+name+' INTEGER');
   }
+  if (!db.prepare('PRAGMA table_info(sessions)').all().some(c=>c.name==='awakenings')) {
+    db.exec('ALTER TABLE sessions ADD COLUMN awakenings INTEGER');
+  }
   return db;
 }

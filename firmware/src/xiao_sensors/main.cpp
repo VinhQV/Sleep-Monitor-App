@@ -3,8 +3,7 @@
 #include <WiFiClientSecure.h>
 #include <time.h>
 #include <HTTPClient.h>
-#include <Wire.h>
-#include <Adafruit_SHT31.h>
+#include <DHT.h>
 #include <ArduinoJson.h>
 #if __has_include("secrets.h")
 #include "secrets.h"
@@ -13,14 +12,21 @@
 #endif
 
 #include "SetupPortal.h"
+#include "WakeClock.h"
+#ifdef SLEEP_RC522
+#include "CardReader.h"
+#endif
 #include "ServerTrust.h"
 
 namespace {
 constexpr uint8_t kLightPin = D0;  // ADC1 GPIO1, module AO
 constexpr uint32_t kSampleMs = 5000;
-Adafruit_SHT31 sht(&Wire);
+constexpr uint8_t kClimatePin = D4;
+DHT climate(kClimatePin, DHT11);
+float temperature = NAN, humidity = NAN;
+uint32_t lastClimate = 0;
+bool climateRead = false;
 String server;
-bool shtReady = false;
 bool setupOffered = false;
 bool statusPending = true;
 bool lastWifiConnected = false;
@@ -37,6 +43,11 @@ void readConfiguration(){
       const bool valid=!deserializeJson(command,serialCommand);
       if(valid && command["diagnose"]==true){
         Serial.printf("Wi-Fi diagnostic: ssid=%s, status=%d, RSSI=%d, portal=%d\n",SetupPortal::ssid.c_str(),int(WiFi.status()),WiFi.RSSI(),SetupPortal::open);
+#ifdef SLEEP_RC522
+        CardReader::diagnose();
+        Serial.printf("RC522 %s, presence=%d, buzzer GPIO=%d\n",CardReader::healthy()?"ready":"unavailable",int(CardReader::filter.state()),WakeClock::kBuzzer);
+#endif
+        const String network = command["ssid"] | SetupPortal::ssid;
         if(WiFi.status()!=WL_CONNECTED && !SetupPortal::trying &&
            (!SetupPortal::open || WiFi.softAPgetStationNum()==0)){
           WiFi.setAutoReconnect(false);
@@ -48,7 +59,7 @@ void readConfiguration(){
           }else{
             Serial.printf("Wi-Fi scan completed: %d access points\n",count);
             int matches=0;
-            for(int i=0;i<count;i++)if(WiFi.SSID(i)==SetupPortal::ssid){
+            for(int i=0;i<count;i++)if(WiFi.SSID(i)==network){
               ++matches;Serial.printf("Configured network visible: channel=%d, RSSI=%d, security=%d\n",WiFi.channel(i),WiFi.RSSI(i),int(WiFi.encryptionType(i)));
             }
             Serial.printf("Configured network matches: %d\n",matches);
@@ -56,6 +67,37 @@ void readConfiguration(){
           WiFi.scanDelete();
           WiFi.setAutoReconnect(true);
           WiFi.begin(SetupPortal::ssid.c_str(),SetupPortal::pass.c_str());
+          lastReconnect=millis();
+        }
+      }else if(valid && command["wifiOnly"]==true && command["ssid"].is<const char*>() &&
+               command["password"].is<const char*>()){
+        // Provision over USB without replacing the existing server or persisting a failed login.
+        const String network = command["ssid"].as<String>();
+        const String password = command["password"].as<String>();
+        if (network.isEmpty() || network.length()>32 || password.length()>63 ||
+            (!password.isEmpty() && password.length()<8) || SetupPortal::trying) {
+          Serial.println("Wi-Fi configuration rejected");
+        } else {
+          if (SetupPortal::open) SetupPortal::stop();
+          WiFi.setAutoReconnect(false);
+          WiFi.disconnect(false,false);
+          delay(150);
+          WiFi.begin(network.c_str(), password.c_str());
+          const uint32_t started=millis();
+          while (WiFi.status()!=WL_CONNECTED && millis()-started<22000) delay(100);
+          WiFi.setAutoReconnect(true);
+          if (WiFi.status()==WL_CONNECTED && WiFi.SSID()==network) {
+            SetupPortal::ssid=network;
+            SetupPortal::pass=password;
+            SetupPortal::prefs.putString("ssid",network);
+            SetupPortal::prefs.putString("pass",password);
+            Serial.println("Wi-Fi configuration saved");
+          } else {
+            WiFi.disconnect(false,false);
+            WiFi.begin(SetupPortal::ssid.c_str(),SetupPortal::pass.c_str());
+            Serial.println("Wi-Fi configuration failed");
+          }
+          lastWifiConnected=false;
           lastReconnect=millis();
         }
       }else if(valid&&command["server"].is<const char*>()&&command["key"].is<const char*>()){
@@ -98,24 +140,45 @@ bool postJson(const char* path, const String& body) {
     Serial.printf("HTTP %d: %s\n", status,
       status < 0 ? HTTPClient::errorToString(status).c_str() : "server rejected request");
   }
+  if (status == 200 && !strcmp(path, "/api/device/environment")) WakeClock::receive(http.getString());
   http.end();
   return status == 200;
 }
 
+// RFID edges can trigger an immediate upload. Only poll the DHT11 on its
+// own cadence, including while Wi-Fi or the server is unavailable.
+void pollClimate() {
+  const uint32_t now = millis();
+  if (now < 2000 && !climateRead) return;
+  if (climateRead && now - lastClimate < kSampleMs) return;
+  lastClimate = now;
+  climateRead = true;
+  lastSample = now - kSampleMs;
+  const float t = climate.readTemperature();
+  const float h = climate.readHumidity();  // Same checksummed frame.
+  if (!isfinite(t) || !isfinite(h) || t < 0 || t > 50 || h < 0 || h > 100 ||
+      (t == 0 && h == 0)) {
+    temperature = humidity = NAN;
+    Serial.println("DHT11 unavailable on D4; ADC remains active");
+    return;
+  }
+  temperature = t;
+  humidity = h;
+  Serial.printf("DHT11 D4: %.1f C, %.1f %%\n", t, h);
+}
+
 void sampleSensors() {
-  StaticJsonDocument<256> doc;
+  DynamicJsonDocument doc(8192);
+  WakeClock::report(doc.createNestedObject("wake"));
+#ifdef SLEEP_RC522
+  const auto card = CardReader::filter.state();
+  if (card != CardPresence::Unknown) doc["rfid"] = card == CardPresence::Present;
+#endif
   doc["temperature"] = nullptr;
   doc["humidity"] = nullptr;
-  if (!shtReady) shtReady = sht.begin(0x44) || sht.begin(0x45);
-  float temperature = NAN, humidity = NAN;
-  if (shtReady && sht.readBoth(&temperature, &humidity) &&
-      isfinite(temperature) && isfinite(humidity) &&
-      temperature >= -40 && temperature <= 85 && humidity >= 0 && humidity <= 100) {
+  if (isfinite(temperature) && isfinite(humidity)) {
     doc["temperature"] = temperature;
     doc["humidity"] = humidity;
-  } else {
-    shtReady = false;
-    Serial.println("SHT30 unavailable; ADC remains active");
   }
   uint32_t raw = 0, millivolts = 0;
   for (int i = 0; i < 16; ++i) {
@@ -139,13 +202,14 @@ void setup() {
   pinMode(kLightPin, INPUT);
   pinMode(LED_BUILTIN, OUTPUT);
   // A physical switch interrupts BAT+. Whenever power is present, run normally.
-  // D1 is unused; battery voltage must never be connected to this GPIO.
-  digitalWrite(LED_BUILTIN, LOW);
+#ifdef SLEEP_RC522
+  CardReader::begin();
+#endif
+  WakeClock::begin();
   lastSample = millis() - kSampleMs;
   analogReadResolution(12);
   analogSetPinAttenuation(kLightPin, ADC_11db);
-  Wire.begin(D4, D5, 100000);
-  Wire.setTimeOut(100);
+  climate.begin();
   server = VOICE_SERVER_URL;
   while (server.endsWith("/")) server.remove(server.length() - 1);
   WiFi.mode(WIFI_STA);
@@ -155,14 +219,19 @@ void setup() {
     Serial.printf("Wi-Fi disconnected, reason=%u\n", info.wifi_sta_disconnected.reason);
   }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
   SetupPortal::begin(VOICE_WIFI_SSID, VOICE_WIFI_PASSWORD, VOICE_SERVER_URL, VOICE_SERVER_KEY);
-  Serial.println("SHT30 SDA=D4 SCL=D5; light AO=D0; D1 unused");
+  Serial.println("DHT11 OUT=D4; light AO=D0");
   Serial.println("Power-switch firmware: powered ON; switch interrupts BAT+ (USB still powers board)");
 }
 
 void loop() {
   readConfiguration();
   SetupPortal::tick();
+  pollClimate();
   server=SetupPortal::url;
+#ifdef SLEEP_RC522
+  // Send stable changes immediately, retaining the normal 5 s heartbeat.
+  if (CardReader::tick()) lastSample = millis() - kSampleMs;
+#endif
   const bool connected = WiFi.status() == WL_CONNECTED;
   if(SetupPortal::open){
     if(!SetupPortal::automatic || SetupPortal::trying || SetupPortal::closeAt ||
@@ -196,7 +265,7 @@ void loop() {
     if (ok) Serial.println("Heartbeat synced (powered ON)");
     if (!ok) { delay(50); return; }
   }
-  if (!statusPending && millis() - lastSample >= kSampleMs) {
+  if (climateRead && !statusPending && millis() - lastSample >= kSampleMs) {
     lastSample = millis();
     sampleSensors();
   }

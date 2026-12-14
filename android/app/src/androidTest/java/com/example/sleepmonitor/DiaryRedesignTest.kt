@@ -2,7 +2,7 @@ package com.example.sleepmonitor
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.example.sleepmonitor.data.*
+import com.example.sleepmonitor.domain.*
 import com.example.sleepmonitor.ui.sleep.SleepScreen
 import com.example.sleepmonitor.ui.theme.SleepTheme
 import org.junit.Assert.*

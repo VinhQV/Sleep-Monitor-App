@@ -1,10 +1,25 @@
 #include <cassert>
 #include <cstdio>
 #include "SleepRules.h"
+#include "CardPresence.h"
 #include "Automation.h"
 static uint32_t simulatedMillis=0;
 uint32_t millis(){return simulatedMillis;}
 int main(){
+  CardPresence card;
+  assert(!card.update(CardPresence::Present));
+  assert(card.update(CardPresence::Present));
+  for (int i=0;i<300;i++) assert(!card.update(CardPresence::Present));
+  for (int i=0;i<11;i++) assert(!card.update(CardPresence::Empty));
+  assert(!card.update(CardPresence::Present));
+  assert(card.update(CardPresence::Unknown));
+  assert(card.state()==CardPresence::Unknown);
+  for (int i=0;i<11;i++) assert(!card.update(CardPresence::Empty));
+  assert(card.update(CardPresence::Empty));
+  assert(!card.update(CardPresence::Present));
+  assert(!card.update(CardPresence::Empty));
+  assert(card.state()==CardPresence::Empty);
+  std::puts("PASS: RC522 stable presence, intermittent loss, reader failure, removal");
   SleepRules r;r.alarmEnabled=true;r.alarmMinute=5;r.fadeMinutes=15;
   assert(sunriseBrightness(23*60+49,r)==-1);
   assert(sunriseBrightness(23*60+50,r)==0);

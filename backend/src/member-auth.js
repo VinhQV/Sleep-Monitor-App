@@ -43,33 +43,94 @@ export function memberAuth(db,legacyPhoneKey){
         db.prepare('UPDATE room_members SET name=?,login=? WHERE id=?').run(name,normalized(name),row.id);
       }
     }
+    const columns = new Set(db.prepare('PRAGMA table_info(room_members)').all().map(row => row.name));
+    if (!columns.has('locked')) db.exec('ALTER TABLE room_members ADD COLUMN locked INTEGER NOT NULL DEFAULT 0');
+    if (!columns.has('lastLogin')) db.exec('ALTER TABLE room_members ADD COLUMN lastLogin INTEGER');
     db.exec('CREATE UNIQUE INDEX IF NOT EXISTS room_login ON room_members(login)');
+    db.exec('CREATE TABLE IF NOT EXISTS room_activity(seq INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL)');
+    db.exec('CREATE INDEX IF NOT EXISTS activity_time ON room_activity(at)');
     db.prepare('DELETE FROM member_tokens WHERE expires<=?').run(Date.now());
   });
+  function activity(kind, name, at = Date.now()) {
+    db.prepare('INSERT INTO room_activity(at,kind,name) VALUES(?,?,?)').run(at,kind,name);
+    db.prepare('DELETE FROM room_activity WHERE at<?').run(at - 90 * 86400000);
+  }
+
+  function account(id) {
+    const member = db.prepare('SELECT name,locked FROM room_members WHERE id=?').get(id);
+    assert(member, 'Không tìm thấy tài khoản', 404);
+    return member;
+  }
+
+  function validateName(value, excludeId = '') {
+    const name = typeof value === 'string' ? value.trim() : '';
+    assert(name.length >= 1 && name.length <= 60 && !/[\x00-\x1f\x7f]/.test(name),
+      'Tên tài khoản cần từ 1 đến 60 ký tự trên một dòng');
+    const used = db.prepare('SELECT 1 FROM room_members WHERE login=? AND id<>?').get(normalized(name), excludeId);
+    assert(!used, 'Tên tài khoản đã được dùng', 409);
+    return name;
+  }
+
   const method={
-    create(name){
-      assert(typeof name==='string'&&name.trim().length>=1&&name.trim().length<=60,'Tên tài khoản dài từ 1 đến 60 ký tự');
-      name=name.trim();
-      assert(!db.prepare('SELECT 1 FROM room_members WHERE login=?').get(normalized(name)),'Tên tài khoản đã được dùng',409);
-      const id=randomUUID(),code=issueCode();
-      db.prepare('INSERT INTO room_members(id,name,hash,created,login) VALUES(?,?,?,?,?)').run(id,name,fingerprint(code),Date.now(),normalized(name));
-      return {id,name,code};
+    create(value) {
+      return transaction(db, () => {
+        const name = validateName(value);
+        const id = randomUUID(), code = issueCode();
+        db.prepare('INSERT INTO room_members(id,name,hash,created,login) VALUES(?,?,?,?,?)')
+          .run(id, name, fingerprint(code), Date.now(), normalized(name));
+        activity('create', name);
+        return {id, name, code};
+      });
+    },
+    rename(id, value) {
+      return transaction(db, () => {
+        const old = account(id);
+        const name = validateName(value, id);
+        if (old.name !== name) {
+          db.prepare('UPDATE room_members SET name=?,login=? WHERE id=?').run(name,normalized(name),id);
+          activity('rename', old.name + ' → ' + name);
+        }
+        return {id, name};
+      });
+    },
+    manage(id, action) {
+      return transaction(db, () => {
+        const member = account(id);
+        if (action === 'lock' || action === 'unlock') {
+          const locked = action === 'lock' ? 1 : 0;
+          if (member.locked === locked) return {ok:true};
+          db.prepare('UPDATE room_members SET locked=? WHERE id=?').run(locked,id);
+        } else if (action === 'revoke') {
+          db.prepare('DELETE FROM room_members WHERE id=?').run(id);
+        } else {
+          assert(action === 'signout', 'Thao tác không hợp lệ');
+        }
+        if (action === 'signout' || action === 'lock') {
+          db.prepare('DELETE FROM member_tokens WHERE member=?').run(id);
+        }
+        activity(action, member.name);
+        return {ok:true};
+      });
     },
     async login(name,password){
       const failure='Tên tài khoản hoặc mật khẩu chưa đúng';
       assert(typeof name==='string' && name.length<=120 && validSecret(password),failure,401);
-      const row=db.prepare('SELECT id,name,hash FROM room_members WHERE login=?').get(normalized(name));
+      const row=db.prepare('SELECT id,name,hash FROM room_members WHERE login=? AND locked=0').get(normalized(name));
       assert(row && await matches(password,row.hash),failure,401);
       const token=issueCode(),expires=Date.now()+30*86400000;
       transaction(db,()=>{
-        assert(db.prepare('SELECT 1 FROM room_members WHERE id=? AND hash=?').get(row.id,row.hash),'Mã đã thay đổi. Vui lòng đăng nhập lại',401);
+        const now = Date.now();
+        const updated = db.prepare('UPDATE room_members SET lastLogin=? WHERE id=? AND hash=? AND name=? AND locked=0')
+          .run(now, row.id, row.hash, row.name);
+        assert(updated.changes === 1, 'Tài khoản đã thay đổi. Vui lòng đăng nhập lại', 401);
+        activity('login', row.name, now);
         db.prepare('DELETE FROM member_tokens WHERE expires<=?').run(Date.now());
         db.prepare('INSERT INTO member_tokens VALUES(?,?,?)').run(fingerprint(token),row.id,expires);
       });
       return {id:row.id,name:row.name,role:'customer',token};
     },
     session(token){
-      return db.prepare('SELECT m.id,m.name FROM member_tokens t JOIN room_members m ON m.id=t.member WHERE t.hash=? AND t.expires>?').get(fingerprint(token),Date.now());
+      return db.prepare('SELECT m.id,m.name FROM member_tokens t JOIN room_members m ON m.id=t.member WHERE t.hash=? AND t.expires>? AND m.locked=0').get(fingerprint(token),Date.now());
     },
     async change(id,sessionToken,current,next){
       assert(validSecret(next)&&next.length>=8,'Mật khẩu mới cần từ 8 đến 128 ký tự');
@@ -86,7 +147,9 @@ export function memberAuth(db,legacyPhoneKey){
     reset(id){
       const code=issueCode();
       transaction(db,()=>{
-        assert(db.prepare('UPDATE room_members SET hash=? WHERE id=?').run(fingerprint(code),id).changes===1,'Không tìm thấy tài khoản',404);
+        const member = account(id);
+        db.prepare('UPDATE room_members SET hash=? WHERE id=?').run(fingerprint(code),id);
+        activity('reset',member.name);
         db.prepare('DELETE FROM member_tokens WHERE member=?').run(id);
       });
       return {code};
